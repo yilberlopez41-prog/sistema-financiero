@@ -26,45 +26,47 @@
     
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap');
-        /* Fix de altura para móviles (dvh) y prevención de zoom */
-        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; min-height: 100dvh; touch-action: manipulation; }
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
         .bg-brand { background-color: #1e3a8a; } 
         .text-brand { color: #1e3a8a; }
         .fade-in { animation: fadeIn 0.3s ease-out; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
         
-        /* === REGLAS DE IMPRESIÓN UNIVERSAL === */
-        @media print {
-            body * { visibility: hidden; }
-            #print-section, #print-section * { visibility: visible; }
-            #print-section {
-                position: absolute;
-                left: 0;
-                top: 0;
-                width: 100%;
-                max-width: 80mm; 
-                margin: 0;
-                padding: 5px;
-                background: white;
-                color: black;
-            }
-            #root { display: none; }
-            .font-mono { font-family: 'Courier New', Courier, monospace; }
+        /* Ocultar elementos en impresión normal por seguridad */
+        @media print { 
+            body * { visibility: hidden; } 
+            .no-print { display: none !important; }
         }
-        #print-section { display: none; }
     </style>
 </head>
 <body>
     <div id="root"></div>
 
-    <!-- SECCIÓN OCULTA PARA IMPRESIÓN -->
-    <div id="print-section"></div>
-
     <script type="text/babel">
         const { useState, useEffect, useMemo, Component } = React;
 
+        // --- ESCUDO CONTRA PANTALLA BLANCA ---
+        class ErrorBoundary extends Component {
+            constructor(props) { super(props); this.state = { hasError: false, error: null }; }
+            static getDerivedStateFromError(error) { return { hasError: true, error }; }
+            render() {
+                if (this.state.hasError) {
+                    return (
+                        <div className="min-h-screen flex flex-col items-center justify-center p-8 text-center bg-red-50 text-red-900">
+                            <h1 className="text-2xl font-black mb-4">Error de Sistema Detectado</h1>
+                            <div className="bg-white p-4 rounded-xl border border-red-200 text-left text-xs font-mono w-full max-w-md overflow-auto mb-6 shadow-lg">
+                                {this.state.error && this.state.error.toString()}
+                            </div>
+                            <button onClick={()=>window.location.reload()} className="bg-red-600 text-white px-8 py-3 rounded-xl font-bold uppercase shadow-lg active:scale-95 transition-all">Reiniciar Sistema</button>
+                        </div>
+                    );
+                }
+                return this.props.children;
+            }
+        }
+
         // ==========================================
-        // ⚠️ PEGA TUS LLAVES AQUÍ
+        // ⚠️ PEGA AQUÍ TUS LLAVES DE FIREBASE REALES
         // ==========================================
         const firebaseConfig = {
             apiKey: "AIzaSyAfhm3ohjTR_1eOf9Tbt-BX7JDrY5DjOuI",
@@ -93,13 +95,16 @@
             const [auth, setAuth] = useState(null);
             const [user, setUser] = useState(null);
             const [loading, setLoading] = useState(true);
+            const [configError, setConfigError] = useState(false);
             
+            // Auth
             const [email, setEmail] = useState("");
             const [password, setPassword] = useState("");
             const [authError, setAuthError] = useState("");
             const [authMode, setAuthMode] = useState('login'); 
             const [resetSuccess, setResetSuccess] = useState(false);
 
+            // App Data
             const [activeTab, setActiveTab] = useState('dashboard');
             const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
             const [config, setConfig] = useState({ name: "Mi Negocio", rif: "", address: "", phone: "", exchangeRate: 36.50, lastTicket: 0 });
@@ -112,12 +117,14 @@
             const [itemForm, setItemForm] = useState({ id: null, name: "", cost: "", price: "", stock: "", minStock: 5, currency: "USD" });
             const [customerName, setCustomerName] = useState("");
             const [customerPhone, setCustomerPhone] = useState("");
+            
+            // Buscador POS
             const [posSearch, setPosSearch] = useState("");
             const [selectedProduct, setSelectedProduct] = useState(null);
 
             useEffect(() => {
                 if (firebaseConfig.apiKey.includes("PEGA_TU_API_KEY")) {
-                    alert("⚠️ FALTAN LLAVES DE FIREBASE EN LÍNEA 66");
+                    setConfigError(true);
                     setLoading(false);
                     return;
                 }
@@ -126,7 +133,7 @@
                         const app = firebase.initializeApp(firebaseConfig);
                         setDb(firebase.firestore(app));
                         setAuth(firebase.auth(app));
-                    } catch (e) { alert("Error Conexión BD"); }
+                    } catch (e) { console.error("Firebase Error:", e); alert("Error conectando BD."); }
                 } else {
                     setDb(firebase.firestore());
                     setAuth(firebase.auth());
@@ -146,7 +153,7 @@
             useEffect(() => {
                 if (!db || !user) return;
                 const userRef = db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid);
-                
+
                 const unsubConfig = userRef.collection('settings').doc('general').onSnapshot(doc => {
                     if (doc.exists) setConfig(prev => ({ ...prev, ...doc.data() }));
                     else userRef.collection('settings').doc('general').set(config);
@@ -154,7 +161,7 @@
 
                 const unsubInv = userRef.collection('inventory').onSnapshot(snap => {
                     const items = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-                    setInventory(items.sort((a, b) => (a.name||"").localeCompare(b.name||"")));
+                    setInventory(items.sort((a, b) => (a.name || "").localeCompare(b.name || "")));
                 });
 
                 const unsubTx = userRef.collection('transactions').orderBy('timestamp', 'desc').limit(100).onSnapshot(snap => {
@@ -164,122 +171,88 @@
                 return () => { unsubConfig(); unsubInv(); unsubTx(); };
             }, [db, user]);
 
-            const handleLogout = () => auth.signOut();
+            // --- IMPRESIÓN VENTANA SATÉLITE (SOLUCIÓN DEFINITIVA) ---
+            const printTicketWindow = (ticketData) => {
+                // 1. Abrir ventana nueva en blanco
+                const win = window.open('', '_blank', 'width=400,height=600');
+                if (!win) return alert("⚠️ Habilita las ventanas emergentes (Pop-ups) para imprimir.");
 
-            const handlePrint = (ticketData) => {
-                const printDiv = document.getElementById('print-section');
-                const htmlContent = `
-                    <div style="font-family: 'Courier New', monospace; font-size: 12px; color: black; width: 100%;">
-                        <div style="text-align:center; border-bottom: 1px dashed black; padding-bottom: 5px; margin-bottom: 5px;">
-                            <h2 style="margin:0; font-size:16px; font-weight:bold;">${config.name}</h2>
-                            <p style="margin:0;">${config.rif}</p>
-                            <p style="margin:0; font-size:10px;">${config.address}</p>
-                        </div>
-                        <div style="margin-bottom:5px;">
-                            <div style="display:flex; justify-content:space-between;"><span>TICKET:</span> <strong>#${ticketData.ticketId}</strong></div>
-                            <div style="display:flex; justify-content:space-between;"><span>FECHA:</span> <span>${ticketData.date}</span></div>
-                            ${ticketData.customerName ? `<div>CTE: ${ticketData.customerName}</div>` : ''}
-                            <div>PAGO: ${ticketData.method}</div>
-                        </div>
-                        <div style="border-bottom: 1px dashed black; margin-bottom: 5px;"></div>
-                        <table style="width:100%; border-collapse: collapse; font-size:12px;">
+                // 2. HTML Limpio del ticket
+                const html = `
+                    <html>
+                    <head>
+                        <title>Ticket #${ticketData.ticketId}</title>
+                        <style>
+                            body { font-family: 'Courier New', monospace; font-size: 12px; margin: 0; padding: 10px; width: 100%; max-width: 80mm; color: black; }
+                            .center { text-align: center; }
+                            .right { text-align: right; }
+                            .bold { font-weight: bold; }
+                            .line { border-bottom: 1px dashed black; margin: 5px 0; }
+                            table { width: 100%; border-collapse: collapse; font-size: 12px; }
+                            td { vertical-align: top; }
+                            .title { font-size: 16px; font-weight: bold; text-transform: uppercase; }
+                        </style>
+                    </head>
+                    <body onload="window.print();">
+                        <div class="center title">${config.name}</div>
+                        <div class="center">${config.rif}</div>
+                        <div class="center" style="font-size:10px">${config.address}</div>
+                        <div class="line"></div>
+                        <div>TICKET: #${ticketData.ticketId}</div>
+                        <div>FECHA: ${ticketData.date}</div>
+                        ${ticketData.customerName ? `<div>CTE: ${ticketData.customerName}</div>` : ''}
+                        <div>PAGO: ${ticketData.method}</div>
+                        <div class="line"></div>
+                        <table>
                             ${ticketData.items.map(i => `
                                 <tr>
-                                    <td style="vertical-align:top;">${i.quantity}</td>
-                                    <td style="vertical-align:top;">${i.name}</td>
-                                    <td style="text-align:right; vertical-align:top;">$${(i.price * i.quantity).toFixed(2)}</td>
+                                    <td>${i.quantity}</td>
+                                    <td>${i.name}</td>
+                                    <td class="right">$${(i.price * i.quantity).toFixed(2)}</td>
                                 </tr>
                             `).join('')}
                         </table>
-                        <div style="border-bottom: 1px dashed black; margin: 5px 0;"></div>
-                        <div style="text-align:right; font-weight:bold; font-size:14px;">
-                            TOTAL: $${ticketData.amountUSD.toFixed(2)}<br/>
-                            BS: ${ticketData.totalVES.toLocaleString('es-VE')}
-                        </div>
-                        <div style="text-align:center; font-size:10px; margin-top:10px;">¡Gracias por su compra!</div>
-                    </div>
+                        <div class="line"></div>
+                        <div class="right bold" style="font-size:14px">TOTAL: $${ticketData.amountUSD.toFixed(2)}</div>
+                        <div class="right bold">BS: ${ticketData.totalVES.toLocaleString('es-VE')}</div>
+                        <div class="center" style="margin-top:15px; font-size:10px;">¡Gracias por su compra!</div>
+                    </body>
+                    </html>
                 `;
-                printDiv.innerHTML = htmlContent;
-                printDiv.style.display = 'block';
-                setTimeout(() => { window.print(); }, 100);
+
+                // 3. Escribir y cerrar
+                win.document.write(html);
+                win.document.close();
+                // La ventana se imprimirá sola al cargar gracias a onload="window.print()"
             };
 
-            const processSale = async (method) => {
-                if (cart.length === 0) return;
-                setProcessing(true);
-                try {
-                    const tasa = parseFloat(config.exchangeRate) || 0;
-                    const totalUSD = cart.reduce((acc, item) => acc + (parseFloat(item.price) * parseInt(item.quantity)), 0);
-                    let nextTicket = (parseInt(config.lastTicket) || 0) + 1;
-                    const ticketStr = String(nextTicket).padStart(4, '0');
-                    const userRef = db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid);
-                    const batch = db.batch();
-                    cart.forEach(item => {
-                        const itemRef = userRef.collection('inventory').doc(item.id);
-                        batch.update(itemRef, { stock: parseInt(item.stock) - parseInt(item.quantity) });
-                    });
-                    batch.set(userRef.collection('settings').doc('general'), { lastTicket: nextTicket }, { merge: true });
-                    await batch.commit();
-                    const saleData = {
-                        ticketId: ticketStr, date: getVenezuelaDate(), timestamp: Date.now(),
-                        type: 'Ingreso', category: 'Venta', amountUSD: parseFloat(totalUSD.toFixed(2)),
-                        rate: tasa, items: cart, method: method, customerName, customerPhone
-                    };
-                    await userRef.collection('transactions').add(saleData);
-                    const fullTicket = {...saleData, totalVES: parseFloat((totalUSD * tasa).toFixed(2)) };
-                    setShowTicket(fullTicket);
-                    setCart([]); setCustomerName(""); setCustomerPhone("");
-                } catch (error) { alert("Error: " + error.message); } 
-                finally { setProcessing(false); }
+            // --- IMPRESIÓN ANDROID RAWBT (SOLUCIÓN DIRECTA) ---
+            const printRawBT = (ticketData) => {
+                const text = `
+                    <center>
+                    <b>${config.name}</b><br>
+                    ${config.rif}<br>
+                    ${config.address}<br>
+                    --------------------------------<br>
+                    </center>
+                    TICKET: #${ticketData.ticketId}<br>
+                    FECHA: ${ticketData.date}<br>
+                    ${ticketData.customerName ? 'CLIENTE: ' + ticketData.customerName + '<br>' : ''}
+                    PAGO: ${ticketData.method}<br>
+                    --------------------------------<br>
+                    ${ticketData.items.map(i => `${i.quantity} x ${i.name} ... $${(i.price*i.quantity).toFixed(2)}`).join('<br>')}
+                    <br>--------------------------------<br>
+                    <div style="text-align:right">
+                    <b>TOTAL: $${ticketData.amountUSD.toFixed(2)}</b><br>
+                    <b>BS: ${ticketData.totalVES.toLocaleString('es-VE')}</b>
+                    </div>
+                    <center><br>¡Gracias por su compra!</center>
+                `;
+                
+                const base64 = window.btoa(unescape(encodeURIComponent(text)));
+                const intentUrl = `intent:${base64}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;s.type=text/html;end;`;
+                window.location.href = intentUrl;
             };
-
-            const addToCart = (e) => {
-                e.preventDefault();
-                const qty = parseInt(e.target.qty.value) || 1;
-                if (!selectedProduct) return alert("Selecciona un producto.");
-                if (selectedProduct.stock < qty) return alert("Stock insuficiente.");
-                const exists = cart.find(c => c.id === selectedProduct.id);
-                if (exists) setCart(cart.map(c => c.id === selectedProduct.id ? { ...c, quantity: c.quantity + qty } : c));
-                else setCart([...cart, { ...selectedProduct, quantity: qty }]);
-                setPosSearch(""); setSelectedProduct(null); e.target.qty.value = 1;
-            };
-
-            const handleSaveProduct = async (e) => {
-                e.preventDefault();
-                if (!db || !user) return;
-                let p = parseFloat(itemForm.price);
-                if (itemForm.currency === 'VES') p = p / config.exchangeRate;
-                const data = { 
-                    name: itemForm.name.toUpperCase(), 
-                    price: parseFloat(p.toFixed(2)), 
-                    cost: parseFloat(itemForm.cost || 0),
-                    stock: parseInt(itemForm.stock), 
-                    minStock: parseInt(itemForm.minStock || 5) 
-                };
-                const ref = db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid).collection('inventory');
-                if(itemForm.id) await ref.doc(itemForm.id).update(data);
-                else await ref.add(data);
-                alert("Guardado");
-                setItemForm({ id: null, name: "", cost: "", price: "", stock: "", minStock: 5, currency: "USD" });
-            };
-
-            const handleDeleteProduct = async (id) => {
-                if (confirm("¿Borrar definitivamente?")) {
-                    await db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid).collection('inventory').doc(id).delete();
-                }
-            };
-
-            const editProduct = (item) => {
-                setItemForm({
-                    id: item.id, name: item.name, cost: item.cost, price: item.price,
-                    stock: item.stock, minStock: item.minStock || 5, currency: "USD"
-                });
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-            };
-
-            const handleLogin = async (e) => { e.preventDefault(); try { await auth.signInWithEmailAndPassword(email, password); } catch (err) { setAuthError("Credenciales incorrectas."); } };
-            const handleResetPassword = async (e) => { e.preventDefault(); try { await auth.sendPasswordResetEmail(email); setResetSuccess(true); } catch (err) { setAuthError("Error: " + err.message); } };
-            const saveConfig = async () => { if (!db || !user) return; await db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid).collection('settings').doc('general').set({...config, exchangeRate: parseFloat(config.exchangeRate), lastTicket: parseInt(config.lastTicket)||0}, { merge: true }); alert("Datos guardados."); };
 
             const exportToCSV = (data, filename, type) => {
                 if (!data || !data.length) return alert("Sin datos.");
@@ -303,13 +276,108 @@
 
             const downloadSales = () => {
                 const cleanData = transactions.map(t => ({
-                    Fecha: t.date, Ticket: t.ticketId, Monto_USD: t.amountUSD, 
-                    Tasa: t.rate, Monto_VES: (t.amountUSD * t.rate).toFixed(2), Metodo: t.method,
-                    customerName: t.customerName
+                    Fecha: t.date, Ticket: t.ticketId, Monto_USD: Number(t.amountUSD||0).toFixed(2).replace('.',','), 
+                    Tasa: Number(t.rate||0).toFixed(2).replace('.',','), Monto_VES: Number(t.amountUSD * t.rate).toFixed(2).replace('.',','), Metodo: t.method,
+                    Cliente: t.customerName || ""
                 }));
                 exportToCSV(cleanData, `Ventas_${new Date().toISOString().split('T')[0]}.csv`, 'history');
             };
             const downloadInventory = () => exportToCSV(inventory, `Inventario.csv`, 'inventory');
+            
+            const saveConfig = async () => {
+                if (!db || !user) return;
+                const safeConfig = { ...config, exchangeRate: parseFloat(config.exchangeRate), lastTicket: parseInt(config.lastTicket) || 0 };
+                try { await db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid).collection('settings').doc('general').set(safeConfig, { merge: true }); alert("Datos guardados correctamente."); } 
+                catch (e) { alert("Error al guardar: " + e.message); }
+            };
+            
+            const editProduct = (item) => { setItemForm({ id: item.id, name: item.name, cost: item.cost || "", price: item.price, stock: item.stock, minStock: item.minStock || 5, currency: "USD" }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+            
+            const handleDeleteProduct = async (id) => { if (confirm("¿Borrar definitivamente?")) await db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid).collection('inventory').doc(id).delete(); };
+
+            const handleLogin = async (e) => { e.preventDefault(); try { await auth.signInWithEmailAndPassword(email, password); } catch (err) { setAuthError("Credenciales incorrectas."); } };
+            const handleResetPassword = async (e) => { e.preventDefault(); try { await auth.sendPasswordResetEmail(email); setResetSuccess(true); } catch (err) { setAuthError("Error: " + err.message); } };
+            const handleLogout = () => auth.signOut();
+
+            const addToCart = (e) => {
+                e.preventDefault();
+                const qty = parseInt(e.target.qty.value) || 1;
+                if (!selectedProduct) return alert("Selecciona un producto.");
+                if (selectedProduct.stock < qty) return alert("Stock insuficiente.");
+                const exists = cart.find(c => c.id === selectedProduct.id);
+                if (exists) setCart(cart.map(c => c.id === selectedProduct.id ? { ...c, quantity: c.quantity + qty } : c));
+                else setCart([...cart, { ...selectedProduct, quantity: qty }]);
+                setPosSearch(""); setSelectedProduct(null); e.target.qty.value = 1;
+            };
+
+            const processSale = async (method) => {
+                if (cart.length === 0) return;
+                setProcessing(true);
+                try {
+                    const tasa = Number(config.exchangeRate) || 0;
+                    if(tasa <= 0) throw new Error("Tasa de cambio inválida");
+                    
+                    const totalUSD = cart.reduce((acc, item) => acc + (Number(item.price) * Number(item.quantity)), 0);
+                    let nextTicket = (parseInt(config.lastTicket) || 0) + 1;
+                    const ticketStr = String(nextTicket).padStart(4, '0');
+
+                    const userRef = db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid);
+                    const batch = db.batch();
+
+                    cart.forEach(item => {
+                        const itemRef = userRef.collection('inventory').doc(item.id);
+                        batch.update(itemRef, { stock: parseInt(item.stock) - parseInt(item.quantity) });
+                    });
+                    
+                    batch.set(userRef.collection('settings').doc('general'), { lastTicket: nextTicket }, { merge: true });
+
+                    const newTxRef = userRef.collection('transactions').doc();
+                    const saleData = {
+                        id: newTxRef.id,
+                        ticketId: ticketStr,
+                        date: getVenezuelaDate(),
+                        timestamp: Date.now(),
+                        type: 'Ingreso',
+                        category: 'Venta',
+                        amountUSD: parseFloat(totalUSD.toFixed(2)),
+                        rate: tasa,
+                        items: cart.map(i => ({...i, price: Number(i.price), quantity: Number(i.quantity)})), // Copia limpia
+                        method: method,
+                        customerName: customerName || "Cliente General",
+                        customerPhone: customerPhone || ""
+                    };
+                    
+                    batch.set(newTxRef, saleData);
+                    await batch.commit();
+
+                    const fullTicket = {...saleData, totalVES: parseFloat((totalUSD * tasa).toFixed(2)) };
+                    setShowTicket(fullTicket);
+                    setCart([]); setCustomerName(""); setCustomerPhone("");
+                    
+                } catch (error) {
+                    console.error(error);
+                    alert("Error al procesar venta: " + error.message);
+                } finally {
+                    setProcessing(false);
+                }
+            };
+
+            const handleSaveProduct = async (e) => {
+                e.preventDefault();
+                let p = parseFloat(itemForm.price);
+                if (itemForm.currency === 'VES') p = p / config.exchangeRate;
+                const data = { 
+                    name: (itemForm.name || "").toUpperCase(), 
+                    price: parseFloat(p.toFixed(2)), 
+                    cost: parseFloat(itemForm.cost || 0),
+                    stock: parseInt(itemForm.stock || 0), 
+                    minStock: parseInt(itemForm.minStock || 5) 
+                };
+                const ref = db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid).collection('inventory');
+                if(itemForm.id) await ref.doc(itemForm.id).update(data); else await ref.add(data);
+                alert("Guardado");
+                setItemForm({ id: null, name: "", cost: "", price: "", stock: "", minStock: 5, currency: "USD" });
+            };
 
             const stats = useMemo(() => {
                 const today = getVenezuelaDate();
@@ -318,14 +386,16 @@
                 const balance = transactions.reduce((a, t) => a + (Number(t.amountUSD) || 0), 0);
                 return { hoy: salesUSD, bs: salesUSD * config.exchangeRate, total: balance, alerta: inventory.filter(i => i.stock <= 5).length };
             }, [transactions, inventory, config.exchangeRate]);
-            
+
             const filteredInventory = useMemo(() => {
                 if (!posSearch) return [];
-                return inventory.filter(i => i.name.toLowerCase().includes(posSearch.toLowerCase())).slice(0, 10);
+                return inventory.filter(i => (i.name||"").toLowerCase().includes(posSearch.toLowerCase())).slice(0, 10);
             }, [posSearch, inventory]);
 
             const filteredTransactions = transactions.filter(t => t.ticketId?.toLowerCase().includes(searchTerm.toLowerCase()));
 
+            if (configError) return <div className="min-h-screen bg-red-600 flex items-center justify-center p-8 text-white text-center"><h1>⚠️ PEGA TUS LLAVES</h1></div>;
+            
             if (loading) return <div className="min-h-screen flex items-center justify-center font-bold text-brand italic">CARGANDO...</div>;
 
             if (!user) return (
@@ -426,8 +496,10 @@
                                         {selectedProduct && (
                                             <form onSubmit={addToCart} className="bg-blue-50 p-4 rounded-xl border border-blue-100 animate-fade">
                                                 <div className="flex justify-between items-center mb-2"><span className="font-black text-sm uppercase text-blue-900">{selectedProduct.name}</span><button type="button" onClick={() => setSelectedProduct(null)} className="text-red-400"><Icon name="x" size={16}/></button></div>
-                                                <div className="flex gap-3">
-                                                    <input name="qty" type="number" min="1" defaultValue="1" className="w-24 p-3 border-2 border-blue-200 rounded-lg font-bold text-center text-lg outline-none" autoFocus />
+                                                
+                                                {/* FIX BOTÓN MÓVIL: Input pequeño + Botón grande */}
+                                                <div className="flex gap-2">
+                                                    <input name="qty" type="number" min="1" defaultValue="1" className="w-20 p-3 border-2 border-blue-200 rounded-lg font-bold text-center text-lg outline-none" autoFocus />
                                                     <button className="flex-1 bg-blue-600 text-white rounded-lg font-black shadow-md text-sm">AGREGAR</button>
                                                 </div>
                                             </form>
@@ -558,45 +630,44 @@
 
                     {/* MODAL TICKET */}
                     {showTicket && (
-                        <div className="ticket-modal-overlay no-print fixed inset-0 bg-black/80 z-[500] flex items-center justify-center p-4">
+                        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 fade-in backdrop-blur-sm no-print">
                             <div className="bg-white w-full max-w-sm p-8 rounded-3xl shadow-2xl relative text-black text-center ticket-content">
                                 <button onClick={() => setShowTicket(null)} className="no-print absolute top-4 right-4 text-gray-400 p-2"><Icon name="x" size={24}/></button>
-                                
-                                {/* CONTENIDO IMPRIMIBLE */}
-                                <div id="printable-ticket">
-                                    <div className="text-center border-b-2 border-dashed border-black pb-4 mb-4">
-                                        <h2 className="font-bold text-lg uppercase mb-1">{config.name}</h2>
-                                        <p className="text-xs font-bold">{config.rif}</p>
-                                        <p className="text-xs">{config.address}</p>
-                                    </div>
-                                    <div className="text-left text-xs mb-4">
-                                        <div className="flex justify-between"><span>Ticket:</span> <b>#{showTicket.ticketId}</b></div>
-                                        <div className="flex justify-between"><span>Fecha:</span> <span>{showTicket.date}</span></div>
-                                        {showTicket.customerName && <div className="flex justify-between"><span>Cliente:</span> <span>{showTicket.customerName}</span></div>}
-                                        <div className="flex justify-between"><span>Pago:</span> <b>{showTicket.method}</b></div>
-                                    </div>
-                                    <table className="w-full text-xs mb-4 border-b border-black">
-                                        <thead><tr className="border-b border-black text-left"><th>Cant</th><th>Item</th><th className="text-right">Total</th></tr></thead>
-                                        <tbody>
-                                            {showTicket.items.map((it, i) => (
-                                                <tr key={i}>
-                                                    <td className="py-1">{it.quantity}</td>
-                                                    <td className="py-1">{it.name}</td>
-                                                    <td className="text-right">${(Number(it.price)*Number(it.quantity)).toFixed(2)}</td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                    <div className="text-right font-bold text-sm">
-                                        <p>TOTAL: ${(Number(showTicket.amountUSD)).toFixed(2)}</p>
-                                        <p>BS: {(Number(showTicket.totalVES)).toLocaleString('es-VE')}</p>
-                                    </div>
-                                    <div className="text-center text-xs mt-4">¡Gracias por su compra!</div>
+                                <div className="text-center border-b-2 border-dashed border-black pb-4 mb-4">
+                                    <h2 className="font-bold text-lg uppercase mb-1">{config.name}</h2>
+                                    <p className="text-xs font-bold">{config.rif}</p>
+                                    <p className="text-xs">{config.address}</p>
                                 </div>
+                                <div className="text-left text-xs mb-4">
+                                    <div className="flex justify-between"><span>Ticket:</span> <b>#{showTicket.ticketId}</b></div>
+                                    <div className="flex justify-between"><span>Fecha:</span> <span>{showTicket.date}</span></div>
+                                    {showTicket.customerName && <div className="flex justify-between"><span>Cliente:</span> <span className="uppercase">{showTicket.customerName}</span></div>}
+                                    <div className="flex justify-between"><span>Pago:</span> <b>{showTicket.method}</b></div>
+                                </div>
+                                <table className="w-full text-xs mb-4 border-b border-black">
+                                    <thead><tr className="border-b border-black text-left"><th>Cant</th><th>Item</th><th className="text-right">Total</th></tr></thead>
+                                    <tbody>
+                                        {showTicket.items.map((it, i) => (
+                                            <tr key={i}>
+                                                <td className="py-1">{it.quantity}</td>
+                                                <td className="py-1">{it.name}</td>
+                                                <td className="text-right">${(Number(it.price)*Number(it.quantity)).toFixed(2)}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                                <div className="text-right font-bold text-sm">
+                                    <p>TOTAL: ${(Number(showTicket.amountUSD)).toFixed(2)}</p>
+                                    <p>BS: {(Number(showTicket.totalVES)).toLocaleString('es-VE')}</p>
+                                </div>
+                                <div className="text-center text-xs mt-4">¡Gracias por su compra!</div>
 
                                 <div className="no-print grid grid-cols-2 gap-4 mt-8">
-                                    <button onClick={printTicketDirect} className="bg-blue-600 text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg text-[10px] uppercase active:scale-95 transition-all">
-                                        <Icon name="printer" size={16}/> 🖨️ Imprimir
+                                    <button onClick={() => printTicketWindow(showTicket)} className="bg-blue-600 text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg text-[10px] uppercase active:scale-95 transition-all">
+                                        <Icon name="printer" size={16}/> 🖨️ IMPRIMIR
+                                    </button>
+                                    <button onClick={() => printRawBT(showTicket)} className="bg-gray-800 text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg text-[10px] uppercase active:scale-95 transition-all">
+                                        <Icon name="smartphone" size={16}/> 📲 RAWBT
                                     </button>
                                     <button onClick={() => {
                                         const text = `🧾 *${config.name}*\nTicket: #${showTicket.ticketId}\nTOTAL: $${(Number(showTicket.amountUSD)||0).toFixed(2)}\nBs: ${(Number(showTicket.totalVES)||0).toLocaleString('es-VE')}\n¡Gracias por preferirnos!`;
