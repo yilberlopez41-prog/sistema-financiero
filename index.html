@@ -45,26 +45,6 @@
     <script type="text/babel">
         const { useState, useEffect, useMemo, Component } = React;
 
-        // --- ESCUDO CONTRA PANTALLA BLANCA ---
-        class ErrorBoundary extends Component {
-            constructor(props) { super(props); this.state = { hasError: false, error: null }; }
-            static getDerivedStateFromError(error) { return { hasError: true, error }; }
-            render() {
-                if (this.state.hasError) {
-                    return (
-                        <div className="min-h-screen flex flex-col items-center justify-center p-8 text-center bg-red-50 text-red-900">
-                            <h1 className="text-2xl font-black mb-4">Error de Sistema Detectado</h1>
-                            <div className="bg-white p-4 rounded-xl border border-red-200 text-left text-xs font-mono w-full max-w-md overflow-auto mb-6 shadow-lg">
-                                {this.state.error && this.state.error.toString()}
-                            </div>
-                            <button onClick={()=>window.location.reload()} className="bg-red-600 text-white px-8 py-3 rounded-xl font-bold uppercase shadow-lg active:scale-95 transition-all">Reiniciar Sistema</button>
-                        </div>
-                    );
-                }
-                return this.props.children;
-            }
-        }
-
         // ==========================================
         // ⚠️ PEGA AQUÍ TUS LLAVES DE FIREBASE REALES
         // ==========================================
@@ -80,6 +60,25 @@
         // ==========================================
 
         const APP_ID = "pos-comercial-master"; 
+
+        class ErrorBoundary extends Component {
+            constructor(props) { super(props); this.state = { hasError: false, error: null }; }
+            static getDerivedStateFromError(error) { return { hasError: true, error }; }
+            render() {
+                if (this.state.hasError) {
+                    return (
+                        <div className="min-h-screen flex flex-col items-center justify-center p-8 text-center bg-red-50 text-red-900">
+                            <h1 className="text-2xl font-black mb-4">Error de Sistema</h1>
+                            <div className="bg-white p-4 rounded-xl border border-red-200 text-left text-xs font-mono w-full max-w-md overflow-auto mb-6 shadow-lg">
+                                {this.state.error && this.state.error.toString()}
+                            </div>
+                            <button onClick={()=>window.location.reload()} className="bg-red-600 text-white px-8 py-3 rounded-xl font-bold uppercase shadow-lg active:scale-95 transition-all">Reiniciar Sistema</button>
+                        </div>
+                    );
+                }
+                return this.props.children;
+            }
+        }
 
         const Icon = ({ name, size = 20, className = "" }) => {
             useEffect(() => { if(window.lucide) window.lucide.createIcons(); }, [name]);
@@ -223,35 +222,6 @@
                 // 3. Escribir y cerrar
                 win.document.write(html);
                 win.document.close();
-                // La ventana se imprimirá sola al cargar gracias a onload="window.print()"
-            };
-
-            // --- IMPRESIÓN ANDROID RAWBT (SOLUCIÓN DIRECTA) ---
-            const printRawBT = (ticketData) => {
-                const text = `
-                    <center>
-                    <b>${config.name}</b><br>
-                    ${config.rif}<br>
-                    ${config.address}<br>
-                    --------------------------------<br>
-                    </center>
-                    TICKET: #${ticketData.ticketId}<br>
-                    FECHA: ${ticketData.date}<br>
-                    ${ticketData.customerName ? 'CLIENTE: ' + ticketData.customerName + '<br>' : ''}
-                    PAGO: ${ticketData.method}<br>
-                    --------------------------------<br>
-                    ${ticketData.items.map(i => `${i.quantity} x ${i.name} ... $${(i.price*i.quantity).toFixed(2)}`).join('<br>')}
-                    <br>--------------------------------<br>
-                    <div style="text-align:right">
-                    <b>TOTAL: $${ticketData.amountUSD.toFixed(2)}</b><br>
-                    <b>BS: ${ticketData.totalVES.toLocaleString('es-VE')}</b>
-                    </div>
-                    <center><br>¡Gracias por su compra!</center>
-                `;
-                
-                const base64 = window.btoa(unescape(encodeURIComponent(text)));
-                const intentUrl = `intent:${base64}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;s.type=text/html;end;`;
-                window.location.href = intentUrl;
             };
 
             const exportToCSV = (data, filename, type) => {
@@ -276,9 +246,9 @@
 
             const downloadSales = () => {
                 const cleanData = transactions.map(t => ({
-                    Fecha: t.date, Ticket: t.ticketId, Monto_USD: Number(t.amountUSD||0).toFixed(2).replace('.',','), 
-                    Tasa: Number(t.rate||0).toFixed(2).replace('.',','), Monto_VES: Number(t.amountUSD * t.rate).toFixed(2).replace('.',','), Metodo: t.method,
-                    Cliente: t.customerName || ""
+                    Fecha: t.date, Ticket: t.ticketId, Monto_USD: t.amountUSD, 
+                    Tasa: t.rate, Monto_VES: (t.amountUSD * t.rate).toFixed(2), Metodo: t.method,
+                    customerName: t.customerName
                 }));
                 exportToCSV(cleanData, `Ventas_${new Date().toISOString().split('T')[0]}.csv`, 'history');
             };
@@ -314,52 +284,29 @@
                 if (cart.length === 0) return;
                 setProcessing(true);
                 try {
-                    const tasa = Number(config.exchangeRate) || 0;
-                    if(tasa <= 0) throw new Error("Tasa de cambio inválida");
-                    
-                    const totalUSD = cart.reduce((acc, item) => acc + (Number(item.price) * Number(item.quantity)), 0);
+                    const tasa = parseFloat(config.exchangeRate) || 0;
+                    const totalUSD = cart.reduce((acc, item) => acc + (parseFloat(item.price) * parseInt(item.quantity)), 0);
                     let nextTicket = (parseInt(config.lastTicket) || 0) + 1;
                     const ticketStr = String(nextTicket).padStart(4, '0');
-
                     const userRef = db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid);
                     const batch = db.batch();
-
                     cart.forEach(item => {
                         const itemRef = userRef.collection('inventory').doc(item.id);
                         batch.update(itemRef, { stock: parseInt(item.stock) - parseInt(item.quantity) });
                     });
-                    
                     batch.set(userRef.collection('settings').doc('general'), { lastTicket: nextTicket }, { merge: true });
-
-                    const newTxRef = userRef.collection('transactions').doc();
-                    const saleData = {
-                        id: newTxRef.id,
-                        ticketId: ticketStr,
-                        date: getVenezuelaDate(),
-                        timestamp: Date.now(),
-                        type: 'Ingreso',
-                        category: 'Venta',
-                        amountUSD: parseFloat(totalUSD.toFixed(2)),
-                        rate: tasa,
-                        items: cart.map(i => ({...i, price: Number(i.price), quantity: Number(i.quantity)})), // Copia limpia
-                        method: method,
-                        customerName: customerName || "Cliente General",
-                        customerPhone: customerPhone || ""
-                    };
-                    
-                    batch.set(newTxRef, saleData);
                     await batch.commit();
-
+                    const saleData = {
+                        ticketId: ticketStr, date: getVenezuelaDate(), timestamp: Date.now(),
+                        type: 'Ingreso', category: 'Venta', amountUSD: parseFloat(totalUSD.toFixed(2)),
+                        rate: tasa, items: cart.map(i => ({...i, price: Number(i.price), quantity: Number(i.quantity)})), method: method, customerName, customerPhone
+                    };
+                    await userRef.collection('transactions').add(saleData);
                     const fullTicket = {...saleData, totalVES: parseFloat((totalUSD * tasa).toFixed(2)) };
                     setShowTicket(fullTicket);
                     setCart([]); setCustomerName(""); setCustomerPhone("");
-                    
-                } catch (error) {
-                    console.error(error);
-                    alert("Error al procesar venta: " + error.message);
-                } finally {
-                    setProcessing(false);
-                }
+                } catch (error) { alert("Error: " + error.message); } 
+                finally { setProcessing(false); }
             };
 
             const handleSaveProduct = async (e) => {
@@ -367,10 +314,10 @@
                 let p = parseFloat(itemForm.price);
                 if (itemForm.currency === 'VES') p = p / config.exchangeRate;
                 const data = { 
-                    name: (itemForm.name || "").toUpperCase(), 
+                    name: itemForm.name.toUpperCase(), 
                     price: parseFloat(p.toFixed(2)), 
                     cost: parseFloat(itemForm.cost || 0),
-                    stock: parseInt(itemForm.stock || 0), 
+                    stock: parseInt(itemForm.stock), 
                     minStock: parseInt(itemForm.minStock || 5) 
                 };
                 const ref = db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid).collection('inventory');
@@ -630,51 +577,52 @@
 
                     {/* MODAL TICKET */}
                     {showTicket && (
-                        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 fade-in backdrop-blur-sm no-print">
+                        <div className="ticket-modal-overlay no-print fixed inset-0 bg-black/80 z-[500] flex items-center justify-center p-4">
                             <div className="bg-white w-full max-w-sm p-8 rounded-3xl shadow-2xl relative text-black text-center ticket-content">
                                 <button onClick={() => setShowTicket(null)} className="no-print absolute top-4 right-4 text-gray-400 p-2"><Icon name="x" size={24}/></button>
-                                <div className="text-center border-b-2 border-dashed border-black pb-4 mb-4">
-                                    <h2 className="font-bold text-lg uppercase mb-1">{config.name}</h2>
-                                    <p className="text-xs font-bold">{config.rif}</p>
-                                    <p className="text-xs">{config.address}</p>
+                                
+                                {/* CONTENIDO IMPRIMIBLE */}
+                                <div id="printable-ticket">
+                                    <div className="text-center border-b-2 border-dashed border-black pb-4 mb-4">
+                                        <h2 className="font-bold text-lg uppercase mb-1">{config.name}</h2>
+                                        <p className="text-xs font-bold">{config.rif}</p>
+                                        <p className="text-xs">{config.address}</p>
+                                    </div>
+                                    <div className="text-left text-xs mb-4">
+                                        <div className="flex justify-between"><span>Ticket:</span> <b>#{showTicket.ticketId}</b></div>
+                                        <div className="flex justify-between"><span>Fecha:</span> <span>{showTicket.date}</span></div>
+                                        {showTicket.customerName && <div className="flex justify-between"><span>Cliente:</span> <span className="uppercase">{showTicket.customerName}</span></div>}
+                                        <div className="flex justify-between"><span>Pago:</span> <b>{showTicket.method}</b></div>
+                                    </div>
+                                    <table className="w-full text-xs mb-4 border-b border-black">
+                                        <thead><tr className="border-b border-black text-left"><th>Cant</th><th>Item</th><th className="text-right">Total</th></tr></thead>
+                                        <tbody>
+                                            {showTicket.items.map((it, i) => (
+                                                <tr key={i}>
+                                                    <td className="py-1">{it.quantity}</td>
+                                                    <td className="py-1">{it.name}</td>
+                                                    <td className="text-right">${(Number(it.price)*Number(it.quantity)).toFixed(2)}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                    <div className="text-right font-bold text-sm">
+                                        <p>TOTAL: ${(Number(showTicket.amountUSD)).toFixed(2)}</p>
+                                        <p>BS: {(Number(showTicket.totalVES)).toLocaleString('es-VE')}</p>
+                                    </div>
+                                    <div className="text-center text-xs mt-4">¡Gracias por su compra!</div>
                                 </div>
-                                <div className="text-left text-xs mb-4">
-                                    <div className="flex justify-between"><span>Ticket:</span> <b>#{showTicket.ticketId}</b></div>
-                                    <div className="flex justify-between"><span>Fecha:</span> <span>{showTicket.date}</span></div>
-                                    {showTicket.customerName && <div className="flex justify-between"><span>Cliente:</span> <span className="uppercase">{showTicket.customerName}</span></div>}
-                                    <div className="flex justify-between"><span>Pago:</span> <b>{showTicket.method}</b></div>
-                                </div>
-                                <table className="w-full text-xs mb-4 border-b border-black">
-                                    <thead><tr className="border-b border-black text-left"><th>Cant</th><th>Item</th><th className="text-right">Total</th></tr></thead>
-                                    <tbody>
-                                        {showTicket.items.map((it, i) => (
-                                            <tr key={i}>
-                                                <td className="py-1">{it.quantity}</td>
-                                                <td className="py-1">{it.name}</td>
-                                                <td className="text-right">${(Number(it.price)*Number(it.quantity)).toFixed(2)}</td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                                <div className="text-right font-bold text-sm">
-                                    <p>TOTAL: ${(Number(showTicket.amountUSD)).toFixed(2)}</p>
-                                    <p>BS: {(Number(showTicket.totalVES)).toLocaleString('es-VE')}</p>
-                                </div>
-                                <div className="text-center text-xs mt-4">¡Gracias por su compra!</div>
 
                                 <div className="no-print grid grid-cols-2 gap-4 mt-8">
                                     <button onClick={() => printTicketWindow(showTicket)} className="bg-blue-600 text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg text-[10px] uppercase active:scale-95 transition-all">
                                         <Icon name="printer" size={16}/> 🖨️ IMPRIMIR
-                                    </button>
-                                    <button onClick={() => printRawBT(showTicket)} className="bg-gray-800 text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg text-[10px] uppercase active:scale-95 transition-all">
-                                        <Icon name="smartphone" size={16}/> 📲 RAWBT
                                     </button>
                                     <button onClick={() => {
                                         const text = `🧾 *${config.name}*\nTicket: #${showTicket.ticketId}\nTOTAL: $${(Number(showTicket.amountUSD)||0).toFixed(2)}\nBs: ${(Number(showTicket.totalVES)||0).toLocaleString('es-VE')}\n¡Gracias por preferirnos!`;
                                         const phone = (showTicket.customerPhone || "").replace(/\D/g, '');
                                         const finalPhone = phone.startsWith('0') ? '58' + phone.substring(1) : (phone.length === 10 ? '58' + phone : phone);
                                         window.open(`https://wa.me/${finalPhone}?text=${encodeURIComponent(text)}`, '_blank');
-                                    }} className="col-span-2 bg-[#25D366] text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all text-[10px] uppercase"><Icon name="message-circle" size={16}/> Enviar WhatsApp</button>
+                                    }} className="bg-[#25D366] text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all text-[10px] uppercase"><Icon name="message-circle" size={16}/> WHATSAPP</button>
                                 </div>
                             </div>
                         </div>
