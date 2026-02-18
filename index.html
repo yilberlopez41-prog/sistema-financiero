@@ -68,12 +68,12 @@
         // ==========================================
         const firebaseConfig = {
             apiKey: "AIzaSyAfhm3ohjTR_1eOf9Tbt-BX7JDrY5DjOuI",
-            authDomain: "cuadra-tus-lucas.firebaseapp.com",
-            projectId: "cuadra-tus-lucas",
-            storageBucket: "cuadra-tus-lucas.firebasestorage.app",
-            messagingSenderId: "1021012964367",
-            appId: "1:1021012964367:web:2dcd0c771c87f50fd85f7a",
-            measurementId: "G-2NS68SGBD9"
+  authDomain: "cuadra-tus-lucas.firebaseapp.com",
+  projectId: "cuadra-tus-lucas",
+  storageBucket: "cuadra-tus-lucas.firebasestorage.app",
+  messagingSenderId: "1021012964367",
+  appId: "1:1021012964367:web:2dcd0c771c87f50fd85f7a",
+  measurementId: "G-2NS68SGBD9"
         };
         // ==========================================
 
@@ -163,6 +163,8 @@
 
                 return () => { unsubConfig(); unsubInv(); unsubTx(); };
             }, [db, user]);
+
+            const handleLogout = () => auth.signOut();
 
             const handlePrint = (ticketData) => {
                 const printDiv = document.getElementById('print-section');
@@ -276,8 +278,7 @@
             };
 
             const handleLogin = async (e) => { e.preventDefault(); try { await auth.signInWithEmailAndPassword(email, password); } catch (err) { setAuthError("Credenciales incorrectas."); } };
-            const handleResetPassword = async (e) => { e.preventDefault(); try { await auth.sendPasswordResetEmail(email); setResetSuccess(true); } catch (err) { setAuthError(err.message); } };
-            const handleLogout = () => auth.signOut();
+            const handleResetPassword = async (e) => { e.preventDefault(); try { await auth.sendPasswordResetEmail(email); setResetSuccess(true); } catch (err) { setAuthError("Error: " + err.message); } };
             const saveConfig = async () => { if (!db || !user) return; await db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid).collection('settings').doc('general').set({...config, exchangeRate: parseFloat(config.exchangeRate), lastTicket: parseInt(config.lastTicket)||0}, { merge: true }); alert("Datos guardados."); };
 
             const exportToCSV = (data, filename, type) => {
@@ -356,7 +357,6 @@
 
             return (
                 <div className="min-h-screen flex flex-col md:flex-row text-left">
-                    {/* Sidebar */}
                     <nav className="hidden md:flex w-64 bg-white border-r p-6 flex-col gap-2">
                         <div className="mb-10 px-2"><h2 className="font-black text-xl italic text-brand mb-1">POS-PRO</h2><p className="text-xs text-gray-400 font-bold">{config.name}</p></div>
                         <button onClick={() => setActiveTab('dashboard')} className={`p-4 rounded-2xl font-bold text-sm text-left flex items-center gap-4 ${activeTab === 'dashboard' ? 'bg-brand text-white shadow-lg' : 'text-gray-500 hover:bg-gray-100'}`}><Icon name="layout-dashboard"/> Dashboard</button>
@@ -364,14 +364,15 @@
                         <button onClick={() => setActiveTab('inventory')} className={`p-4 rounded-2xl font-bold text-sm text-left flex items-center gap-4 ${activeTab === 'inventory' ? 'bg-brand text-white shadow-lg' : 'text-gray-500 hover:bg-gray-100'}`}><Icon name="package"/> Inventario</button>
                         <button onClick={() => setActiveTab('history')} className={`p-4 rounded-2xl font-bold text-sm text-left flex items-center gap-4 ${activeTab === 'history' ? 'bg-brand text-white shadow-lg' : 'text-gray-500 hover:bg-gray-100'}`}><Icon name="history"/> Historial</button>
                         <button onClick={() => setActiveTab('config')} className={`p-4 rounded-2xl font-bold text-sm text-left flex items-center gap-4 ${activeTab === 'config' ? 'bg-brand text-white shadow-lg' : 'text-gray-500 hover:bg-gray-100'}`}><Icon name="settings"/> Configuración</button>
-                        <button onClick={() => auth.signOut()} className="mt-auto text-red-500 font-black text-xs p-4 flex items-center gap-2"><Icon name="log-out" size={16}/> Salir</button>
+                        <button onClick={handleLogout} className="mt-auto text-red-500 font-black text-xs p-4 flex items-center gap-2"><Icon name="log-out" size={16}/> Salir</button>
                     </nav>
 
-                    {/* Header Móvil */}
                     <div className="md:hidden flex justify-between items-center p-4 bg-brand text-white sticky top-0 z-[100] no-print">
                         <button onClick={() => setIsMobileMenuOpen(true)} className="p-2 bg-white/10 rounded-xl"><Icon name="menu" size={20}/></button>
                         <span className="font-black text-sm uppercase italic tracking-tighter">POS-PRO</span>
-                        <div className="w-10"></div>
+                        <div className="flex gap-2">
+                             <button onClick={handleLogout} className="p-2 bg-red-500/20 text-red-100 rounded-xl"><Icon name="log-out" size={20}/></button>
+                        </div>
                     </div>
 
                     {isMobileMenuOpen && (
@@ -399,7 +400,7 @@
                         )}
 
                         {activeTab === 'pos' && (
-                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 fade-in pb-24 md:pb-0">
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 fade-in pb-20">
                                 <div className="bg-white p-6 rounded-2xl shadow-sm space-y-4 h-fit border border-gray-100">
                                     <h3 className="font-black text-[10px] uppercase italic border-b pb-2 tracking-widest">Cargar Producto</h3>
                                     <div className="space-y-4">
@@ -425,13 +426,15 @@
                                         {selectedProduct && (
                                             <form onSubmit={addToCart} className="bg-blue-50 p-4 rounded-xl border border-blue-100 animate-fade">
                                                 <div className="flex justify-between items-center mb-2"><span className="font-black text-sm uppercase text-blue-900">{selectedProduct.name}</span><button type="button" onClick={() => setSelectedProduct(null)} className="text-red-400"><Icon name="x" size={16}/></button></div>
-                                                <div className="flex gap-2"><input name="qty" type="number" min="1" defaultValue="1" className="flex-1 p-3 border-2 border-blue-200 rounded-lg font-bold text-center text-lg outline-none" autoFocus /><button className="bg-blue-600 text-white px-6 rounded-lg font-black shadow-md text-sm">AGREGAR</button></div>
+                                                <div className="flex gap-3">
+                                                    <input name="qty" type="number" min="1" defaultValue="1" className="w-24 p-3 border-2 border-blue-200 rounded-lg font-bold text-center text-lg outline-none" autoFocus />
+                                                    <button className="flex-1 bg-blue-600 text-white rounded-lg font-black shadow-md text-sm">AGREGAR</button>
+                                                </div>
                                             </form>
                                         )}
                                     </div>
                                     <p className="text-[10px] font-black text-gray-400">TASA: {config.exchangeRate} Bs.</p>
                                 </div>
-
                                 <div className="bg-gray-900 text-white p-6 rounded-[2rem] shadow-2xl flex flex-col min-h-[400px]">
                                     <div className="flex justify-between border-b border-white/10 pb-3 mb-4"><span className="font-black text-blue-400">CARRITO</span><span className="text-xs font-bold">{cart.length} Art.</span></div>
                                     <div className="flex-1 overflow-y-auto space-y-2 mb-4 max-h-60">
@@ -555,39 +558,45 @@
 
                     {/* MODAL TICKET */}
                     {showTicket && (
-                        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 fade-in backdrop-blur-sm no-print">
-                            <div id="printable-ticket" className="bg-white w-full max-w-sm p-8 rounded-3xl shadow-2xl relative text-black text-center ticket-content">
+                        <div className="ticket-modal-overlay no-print fixed inset-0 bg-black/80 z-[500] flex items-center justify-center p-4">
+                            <div className="bg-white w-full max-w-sm p-8 rounded-3xl shadow-2xl relative text-black text-center ticket-content">
                                 <button onClick={() => setShowTicket(null)} className="no-print absolute top-4 right-4 text-gray-400 p-2"><Icon name="x" size={24}/></button>
-                                <div className="text-center border-b-2 border-dashed border-gray-300 pb-6 mb-6">
-                                    <h2 className="font-bold text-lg uppercase mb-1">{config.name}</h2>
-                                    <p className="text-xs font-bold text-gray-500">{config.rif}</p>
-                                    <p className="text-xs text-gray-500">{config.address}</p>
+                                
+                                {/* CONTENIDO IMPRIMIBLE */}
+                                <div id="printable-ticket">
+                                    <div className="text-center border-b-2 border-dashed border-black pb-4 mb-4">
+                                        <h2 className="font-bold text-lg uppercase mb-1">{config.name}</h2>
+                                        <p className="text-xs font-bold">{config.rif}</p>
+                                        <p className="text-xs">{config.address}</p>
+                                    </div>
+                                    <div className="text-left text-xs mb-4">
+                                        <div className="flex justify-between"><span>Ticket:</span> <b>#{showTicket.ticketId}</b></div>
+                                        <div className="flex justify-between"><span>Fecha:</span> <span>{showTicket.date}</span></div>
+                                        {showTicket.customerName && <div className="flex justify-between"><span>Cliente:</span> <span>{showTicket.customerName}</span></div>}
+                                        <div className="flex justify-between"><span>Pago:</span> <b>{showTicket.method}</b></div>
+                                    </div>
+                                    <table className="w-full text-xs mb-4 border-b border-black">
+                                        <thead><tr className="border-b border-black text-left"><th>Cant</th><th>Item</th><th className="text-right">Total</th></tr></thead>
+                                        <tbody>
+                                            {showTicket.items.map((it, i) => (
+                                                <tr key={i}>
+                                                    <td className="py-1">{it.quantity}</td>
+                                                    <td className="py-1">{it.name}</td>
+                                                    <td className="text-right">${(Number(it.price)*Number(it.quantity)).toFixed(2)}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                    <div className="text-right font-bold text-sm">
+                                        <p>TOTAL: ${(Number(showTicket.amountUSD)).toFixed(2)}</p>
+                                        <p>BS: {(Number(showTicket.totalVES)).toLocaleString('es-VE')}</p>
+                                    </div>
+                                    <div className="text-center text-xs mt-4">¡Gracias por su compra!</div>
                                 </div>
-                                <div className="text-left text-sm font-bold mb-4 space-y-1">
-                                    <div className="flex justify-between"><span>Ticket:</span> <b>#{showTicket.ticketId}</b></div>
-                                    <div className="flex justify-between"><span>Fecha:</span> <span>{showTicket.date}</span></div>
-                                    {showTicket.customerName && <div className="flex justify-between"><span>Cliente:</span> <span className="uppercase">{showTicket.customerName}</span></div>}
-                                    <div className="flex justify-between"><span>Pago:</span> <b>{showTicket.method}</b></div>
-                                </div>
-                                <table className="w-full text-xs font-bold mb-4">
-                                    <thead><tr className="border-b border-black"><th className="text-left py-1">Cant</th><th className="text-left">Item</th><th className="text-right">Total</th></tr></thead>
-                                    <tbody>
-                                        {showTicket.items.map((it, i) => (
-                                            <tr key={i}>
-                                                <td className="py-1">{it.quantity}</td>
-                                                <td>{it.name}</td>
-                                                <td className="text-right">${(Number(it.price)*Number(it.quantity)).toFixed(2)}</td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                                <div className="text-right border-t-2 border-black pt-2">
-                                    <p className="text-2xl font-black">${(Number(showTicket.amountUSD) || 0).toFixed(2)}</p>
-                                    <p className="text-lg font-bold text-gray-600">Bs {(Number(showTicket.totalVES) || 0).toLocaleString('es-VE')} Bs.</p>
-                                </div>
+
                                 <div className="no-print grid grid-cols-2 gap-4 mt-8">
-                                    <button onClick={handlePrint} className="bg-blue-600 text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg text-[10px] uppercase active:scale-95 transition-all">
-                                        <Icon name="printer" size={16}/> Imprimir
+                                    <button onClick={printTicketDirect} className="bg-blue-600 text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg text-[10px] uppercase active:scale-95 transition-all">
+                                        <Icon name="printer" size={16}/> 🖨️ Imprimir
                                     </button>
                                     <button onClick={() => {
                                         const text = `🧾 *${config.name}*\nTicket: #${showTicket.ticketId}\nTOTAL: $${(Number(showTicket.amountUSD)||0).toFixed(2)}\nBs: ${(Number(showTicket.totalVES)||0).toLocaleString('es-VE')}\n¡Gracias por preferirnos!`;
