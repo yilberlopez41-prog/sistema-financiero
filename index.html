@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>POS-PRO</title>
     
-    <!-- PWA -->
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="theme-color" content="#1e3a8a">
@@ -14,7 +13,6 @@
     <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/1055/1055666.png">
     <link rel="manifest" href='data:application/manifest+json,{"name":"POS-PRO","short_name":"POS-PRO","start_url":".","display":"standalone","background_color":"#1e3a8a","theme_color":"#1e3a8a","icons":[{"src":"https://cdn-icons-png.flaticon.com/512/1055/1055666.png","sizes":"512x512","type":"image/png"}]}'>
 
-    <!-- Librerías -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -66,7 +64,7 @@
         }
 
         // ==========================================
-        // LLAVES DE FIREBASE (YA ESTÁN LAS TUYAS)
+        // LLAVES DE FIREBASE 
         // ==========================================
         const firebaseConfig = {
             apiKey: "AIzaSyAfhm3ohjTR_1eOf9Tbt-BX7JDrY5DjOuI",
@@ -110,6 +108,7 @@
             const [config, setConfig] = useState({ name: "Mi Negocio", rif: "", address: "", phone: "", exchangeRate: 36.50, lastTicket: 0, lastCloseTimestamp: 0 });
             const [inventory, setInventory] = useState([]);
             const [transactions, setTransactions] = useState([]);
+            const [customers, setCustomers] = useState([]); 
             const [cart, setCart] = useState([]);
             const [processing, setProcessing] = useState(false);
             const [showTicket, setShowTicket] = useState(null);
@@ -133,11 +132,25 @@
                 if (!firebase.apps.length) {
                     try {
                         const app = firebase.initializeApp(firebaseConfig);
-                        setDb(firebase.firestore(app));
+                        const firestoreDB = firebase.firestore(app);
+                        
+                        // --- INICIO DE LA MAGIA: ACTIVAR CACHÉ OFFLINE ---
+                        firestoreDB.enablePersistence({synchronizeTabs: true})
+                            .catch(function(err) {
+                                if (err.code == 'failed-precondition') {
+                                    console.log("Múltiples pestañas abiertas, persistencia solo en una.");
+                                } else if (err.code == 'unimplemented') {
+                                    console.log("El navegador no soporta persistencia.");
+                                }
+                            });
+                        // --- FIN DE LA MAGIA ---
+
+                        setDb(firestoreDB);
                         setAuth(firebase.auth(app));
                     } catch (e) { console.error("Firebase Error:", e); alert("Error conectando BD."); }
                 } else {
-                    setDb(firebase.firestore());
+                    const firestoreDB = firebase.firestore();
+                    setDb(firestoreDB);
                     setAuth(firebase.auth());
                 }
             }, []);
@@ -166,14 +179,28 @@
                     setInventory(items.sort((a, b) => (a.name || "").localeCompare(b.name || "")));
                 });
 
-                const unsubTx = userRef.collection('transactions').orderBy('timestamp', 'desc').limit(1000).onSnapshot(snap => {
+                // --- AJUSTE: Bajamos el límite a 200 para proteger el plan Spark ---
+                const unsubTx = userRef.collection('transactions').orderBy('timestamp', 'desc').limit(200).onSnapshot(snap => {
                     setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
                 });
 
-                return () => { unsubConfig(); unsubInv(); unsubTx(); };
+                const unsubCust = userRef.collection('customers').onSnapshot(snap => {
+                    setCustomers(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+                });
+
+                return () => { unsubConfig(); unsubInv(); unsubTx(); unsubCust(); };
             }, [db, user]);
 
-            // --- IMPRESIÓN VENTANA SATÉLITE ---
+            const handleCustomerNameChange = (e) => {
+                const val = e.target.value;
+                setCustomerName(val);
+                
+                const found = customers.find(c => c.name.toLowerCase() === val.trim().toLowerCase());
+                if (found) {
+                    setCustomerPhone(found.phone || "");
+                }
+            };
+
             const printTicketWindow = (ticketData) => {
                 const win = window.open('', '_blank', 'width=400,height=600');
                 if (!win) return alert("⚠️ Habilita las ventanas emergentes (Pop-ups) para imprimir.");
@@ -223,7 +250,6 @@
                 win.document.close();
             };
 
-            // --- EXPORTACIÓN EXCEL BLINDADA ---
             const exportToCSV = (data, filename, type) => {
                 if (!data || !data.length) return alert("Sin datos.");
                 const BOM = "\uFEFF"; 
@@ -257,7 +283,6 @@
                 const a = document.createElement('a'); a.href = window.URL.createObjectURL(blob); a.download = filename; a.click();
             };
 
-            // --- FILTRO INTELIGENTE DE TRANSACCIONES ---
             const filteredTransactions = useMemo(() => {
                 let filtered = transactions;
                 const now = new Date().getTime();
@@ -298,22 +323,17 @@
             const handleResetPassword = async (e) => { e.preventDefault(); try { await auth.sendPasswordResetEmail(email); setResetSuccess(true); } catch (err) { setAuthError("Error: " + err.message); } };
             const handleLogout = () => auth.signOut();
 
-            // =========================================================
-            // --- NUEVA FUNCIÓN: CIERRE DE CAJA CON REPORTE Z ---
-            // =========================================================
             const executeResetHistory = async () => {
                 setProcessing(true);
                 setShowResetConfirm(false); 
                 
                 try {
-                    // 1. Calcular estadísticas del turno actual
                     const lastClose = config.lastCloseTimestamp || 0;
                     const shiftTxs = transactions.filter(t => t.timestamp > lastClose && t.category === 'Venta POS');
                     
                     const totalUSD = shiftTxs.reduce((a, t) => a + (Number(t.amountUSD) || 0), 0);
                     const totalVES = shiftTxs.reduce((a, t) => a + ((Number(t.amountUSD) || 0) * (Number(t.rate) || config.exchangeRate)), 0);
                     
-                    // 2. Desglose por método de pago
                     const byMethod = {};
                     shiftTxs.forEach(t => {
                         const m = t.method || 'OTROS';
@@ -322,7 +342,6 @@
                         byMethod[m].usd += (Number(t.amountUSD) || 0);
                     });
 
-                    // 3. Generar Ticket de Cierre (Reporte Z)
                     const html = `
                         <html>
                         <head>
@@ -373,8 +392,6 @@
                         alert("⚠️ Habilita las ventanas emergentes (Pop-ups) en tu navegador para ver e imprimir el reporte de cierre.");
                     }
 
-                    // 4. Guardar la nueva hora de cierre en Firebase para reiniciar el Dashboard
-                    // FIX: Ya no reiniciamos lastTicket a 0 para evitar duplicados en el historial
                     const userRef = db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid);
                     await userRef.collection('settings').doc('general').set({ 
                         lastCloseTimestamp: Date.now() 
@@ -408,18 +425,44 @@
                     const ticketStr = String(nextTicket).padStart(4, '0');
                     const userRef = db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid);
                     const batch = db.batch();
+                    
+                    // Actualizar Inventario
                     cart.forEach(item => {
                         const itemRef = userRef.collection('inventory').doc(item.id);
                         batch.update(itemRef, { stock: parseInt(item.stock) - parseInt(item.quantity) });
                     });
+                    
+                    // Actualizar Ticket
                     batch.set(userRef.collection('settings').doc('general'), { lastTicket: nextTicket }, { merge: true });
-                    await batch.commit();
+                    
+                    // Guardar o Actualizar Cliente
+                    if (customerName.trim() !== "") {
+                        const cleanName = customerName.trim();
+                        const cleanPhone = customerPhone.trim();
+                        const existingCustomer = customers.find(c => c.name.toLowerCase() === cleanName.toLowerCase());
+                        
+                        if (!existingCustomer) {
+                            const newCustRef = userRef.collection('customers').doc();
+                            batch.set(newCustRef, { name: cleanName, phone: cleanPhone });
+                        } else if (existingCustomer.phone !== cleanPhone && cleanPhone !== "") {
+                            const custRef = userRef.collection('customers').doc(existingCustomer.id);
+                            batch.update(custRef, { phone: cleanPhone });
+                        }
+                    }
+
+                    // Guardar Venta
+                    const newTxRef = userRef.collection('transactions').doc();
                     const saleData = {
+                        id: newTxRef.id,
                         ticketId: ticketStr, date: getVenezuelaDate(), timestamp: Date.now(),
                         type: 'Ingreso', category: 'Venta POS', amountUSD: parseFloat(totalUSD.toFixed(2)),
-                        rate: tasa, items: cart.map(i => ({...i, price: Number(i.price), quantity: Number(i.quantity)})), method: method, customerName, customerPhone
+                        rate: tasa, items: cart.map(i => ({...i, price: Number(i.price), quantity: Number(i.quantity)})), 
+                        method: method, customerName: customerName.trim() || "Cliente General", customerPhone: customerPhone.trim() || ""
                     };
-                    await userRef.collection('transactions').add(saleData);
+                    batch.set(newTxRef, saleData);
+                    
+                    await batch.commit();
+
                     const fullTicket = {...saleData, totalVES: parseFloat((totalUSD * tasa).toFixed(2)) };
                     setShowTicket(fullTicket);
                     setCart([]); setCustomerName(""); setCustomerPhone("");
@@ -440,7 +483,7 @@
                 };
                 const ref = db.collection('artifacts').doc(APP_ID).collection('users').doc(user.uid).collection('inventory');
                 if(itemForm.id) await ref.doc(itemForm.id).update(data); else await ref.add(data);
-                alert("Guardado exitoso.");
+                alert("Guardado");
                 setItemForm({ id: null, name: "", cost: "", price: "", stock: "", minStock: 5, currency: "USD" });
             };
 
@@ -449,7 +492,7 @@
                 const lastClose = config.lastCloseTimestamp || 0;
                 
                 // Filtramos SOLO las transacciones posteriores al último cierre para el Dashboard
-                const shiftTxs = transactions.filter(t => t.timestamp > lastClose);
+                const shiftTxs = transactions.filter(t => t.timestamp > lastClose && t.category === 'Venta POS');
                 const todayTxs = shiftTxs.filter(t => t.date === today);
                 
                 const salesUSD = todayTxs.reduce((a, t) => a + (Number(t.amountUSD) || 0), 0);
@@ -590,10 +633,31 @@
                                             </div>
                                         ))}
                                     </div>
+                                    
+                                    {/* SECCIÓN CRM (DATOS DEL CLIENTE CON AUTOCOMPLETADO) */}
                                     <div className="grid grid-cols-2 gap-2 mb-4">
-                                        <input value={customerName} onChange={e=>setCustomerName(e.target.value)} placeholder="Cliente" className="p-3 bg-gray-800 border-none rounded-xl text-xs text-white" />
-                                        <input value={customerPhone} onChange={e=>setCustomerPhone(e.target.value)} placeholder="WhatsApp" className="p-3 bg-gray-800 border-none rounded-xl text-xs text-white" />
+                                        <div className="relative">
+                                            <input 
+                                                list="customer-list"
+                                                value={customerName} 
+                                                onChange={handleCustomerNameChange} 
+                                                placeholder="Cliente" 
+                                                className="w-full p-3 bg-gray-800 border-none rounded-xl text-xs text-white outline-none" 
+                                            />
+                                            <datalist id="customer-list">
+                                                {customers.map(c => (
+                                                    <option key={c.id} value={c.name} />
+                                                ))}
+                                            </datalist>
+                                        </div>
+                                        <input 
+                                            value={customerPhone} 
+                                            onChange={e=>setCustomerPhone(e.target.value)} 
+                                            placeholder="WhatsApp" 
+                                            className="w-full p-3 bg-gray-800 border-none rounded-xl text-xs text-white outline-none" 
+                                        />
                                     </div>
+
                                     <div className="space-y-4 pt-3 border-t border-white/10">
                                         <div className="flex justify-between items-end">
                                             <div><p className="text-[10px] text-gray-400">TOTAL</p><h3 className="text-4xl font-black italic">${cart.reduce((a,b)=>a+(b.price*b.quantity),0).toFixed(2)}</h3></div>
